@@ -1142,13 +1142,44 @@ async function submit(d){
 
 // ---------- 配置總表 ----------
 let selPos = null;
+// 位置履歷：依「當時裝在這個位置的電堆」分段；更換的 NG/Pass 兩筆合成一筆，NG 標在拆下的舊 S/N 上
 function posHistory(p){
-  const sn = (slot(p)||{}).sn;
-  const items = [
-    ...S.events.filter(e=>posList(e.pos).includes(p)).map(e=>({date:e.date, created:e.created, html:`<b>異常</b>　${esc(e.descr)}`})),
-    ...S.changes.filter(c=>c.pos===p).map(c=>({date:c.date, created:c.created, html:`<b class="${c.result==="NG"?"ng":""}">${esc(c.result||"—")}</b>　${esc(c.reason)}${c.new_sn?`<div class="sn">${esc(c.sn)} → ${esc(c.new_sn)}</div>`:""}`}))
-  ].sort(byDateDesc);
-  return items.map(i=>`<div class="it"><div class="when">${esc(i.date)}</div><div>${i.html}</div></div>`).join("") || `<p class="empty">這個位置還沒有紀錄。</p>`;
+  const cur = (slot(p)||{}).sn || "";
+  const asc = (a,b) => (a.date||"").localeCompare(b.date||"") || (a.created||"").localeCompare(b.created||"");
+  const groups = {};
+  S.changes.filter(c=>c.pos===p).forEach(c => {
+    const k = (c.swap ? "s|"+c.swap : "r|"+c.sn) + "|" + c.date + "|" + (c.created||"");
+    (groups[k] = groups[k] || []).push(c);
+  });
+  const chs = Object.values(groups).map(g => { const c = g.find(x=>x.new_sn) || g[0]; return {date:c.date, created:c.created||"", c, swap:!!c.swap}; });
+  const evs = S.events.filter(e=>posList(e.pos).includes(p)).map(e=>({date:e.date, created:e.created||"", e}));
+  const all = [...chs, ...evs].sort(asc);
+  if (!all.length) return `<p class="empty">這個位置還沒有紀錄。</p>`;
+  const firstCh = all.find(x=>x.c);
+  const secs = [{sn: firstCh ? firstCh.c.sn : cur, items:[], from:null}];
+  for (const x of all){
+    if (x.c && x.c.new_sn){ secs[secs.length-1].until = x.date; secs.push({sn:x.c.new_sn, items:[], from:x}); }
+    else secs[secs.length-1].items.push(x);
+  }
+  const ngTag = `<b class="ng">NG</b>`;
+  const evHtml = x => `<div class="it"><div class="when">${esc(x.date)}</div><div><b>異常</b>　${esc(x.e.descr)}</div></div>`;
+  const chHtml = x => {
+    const c = x.c;
+    if (x.swap) return `<div class="it"><div class="when">${esc(x.date)}</div><div><b>跟 ${esc(c.swap)} 交換</b>　${esc(String(c.reason||"").replace(/，跟\S+交換$/,""))}
+      <div class="sn" style="margin-top:3px">移出 ${esc(c.sn)} ${c.result==="NG"?ngTag:""} → 移入 ${esc(c.new_sn)}</div></div></div>`;
+    return `<div class="it"><div class="when">${esc(x.date)}</div><div><b>更換電堆</b>　${esc(c.reason||"")}
+      <div class="sn" style="margin-top:3px">拆下 ${esc(c.sn)} ${ngTag} → 裝上 ${esc(c.new_sn)}</div></div></div>`;
+  };
+  return secs.map((sec,i) => {
+    const isCur = i === secs.length-1;
+    if (!isCur && !sec.items.length && !sec.from) return "";   // 最早那顆沒有任何紀錄就不顯示
+    return `<div style="margin-top:${i===secs.length-1?0:6}px;padding:8px 10px;border-radius:8px;background:${isCur?"var(--ok)":"var(--sunk)"}">
+      <div style="font-size:12px;color:var(--muted)">${isCur?"目前電堆":"先前電堆"}${sec.until?`（拆下：${esc(sec.until)}）`:""}</div>
+      <div class="sn" style="font-weight:700;font-size:14px;${isCur?"color:var(--ok-fg)":""}">${esc(sec.sn||"—")}${!isCur && secs[i+1].from && (!secs[i+1].from.swap || secs[i+1].from.c.result==="NG")?`　${ngTag}`:""}</div>
+    </div>
+    ${[...sec.items].reverse().map(evHtml).join("")}
+    ${sec.from ? chHtml(sec.from) : ""}`;
+  }).reverse().join("");
 }
 
 function renderMap(){
